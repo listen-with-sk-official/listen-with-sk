@@ -1774,17 +1774,17 @@
       } catch (e) {}
     }
 
-    function syncMediaSessionPosition() {
+    function syncMediaSessionPosition(forceZero = false) {
       if (!("mediaSession" in navigator) || typeof navigator.mediaSession.setPositionState !== "function") return;
-      if (audio.duration && isFinite(audio.duration) && audio.duration > 0) {
-        try {
-          navigator.mediaSession.setPositionState({
-            duration: audio.duration,
-            playbackRate: audio.playbackRate || 1,
-            position: Math.min(audio.currentTime || 0, audio.duration)
-          });
-        } catch (e) {}
-      }
+      const dur = forceZero ? 0 : (audio.duration && isFinite(audio.duration) ? audio.duration : 0);
+      const pos = forceZero ? 0 : (audio.currentTime && isFinite(audio.currentTime) ? Math.min(audio.currentTime, dur || audio.currentTime) : 0);
+      try {
+        navigator.mediaSession.setPositionState({
+          duration: dur > 0 ? dur : 1,
+          playbackRate: audio.playbackRate || 1,
+          position: Math.max(0, pos)
+        });
+      } catch (e) {}
     }
 
     function playSong(index, openAlbumScreen = false) {
@@ -1816,17 +1816,31 @@
       renderCurrentTab();
       renderQueueDrawer();
       syncMediaSessionMetadata(song, cover);
+      syncMediaSessionPosition(true);
+
+      audio.pause();
+      audio.currentTime = 0;
+      seekBar.value = 0;
+      fpSeekBar.value = 0;
+      currentTimeEl.textContent = "0:00";
+      fpCurrentTime.textContent = "0:00";
 
       audio.src = `${API_BASE}/api/play/${song.id}`;
-      audio.load();
       audio.playbackRate = speeds[speedIdx];
-      audio.play().then(() => {
-        syncPlayIcons(ICON_PAUSE);
-        renderCurrentTab();
-        syncMediaSessionPosition();
-      }).catch(() => {
-        syncPlayIcons(ICON_PLAY);
-      });
+      audio.load();
+
+      const attemptPlay = () => {
+        audio.play().then(() => {
+          syncPlayIcons(ICON_PAUSE);
+          renderCurrentTab();
+          syncMediaSessionPosition(false);
+        }).catch(() => {
+          syncPlayIcons(ICON_PLAY);
+        });
+      };
+
+      audio.addEventListener("canplay", attemptPlay, { once: true });
+      attemptPlay();
     }
 
     function playNext() {
@@ -1918,7 +1932,7 @@
       audio.playbackRate = rate;
       speedBtn.textContent = `${rate}x`;
       speedBtn.classList.toggle("active-toggle", rate !== 1);
-      syncMediaSessionPosition();
+      syncMediaSessionPosition(false);
       showToast(`Speed: ${rate}x`);
     });
 
@@ -2013,14 +2027,16 @@
     audio.addEventListener("play", () => {
       syncPlayIcons(ICON_PAUSE);
       renderCurrentTab();
-      syncMediaSessionPosition();
+      if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
+      syncMediaSessionPosition(false);
     });
     audio.addEventListener("pause", () => {
       syncPlayIcons(ICON_PLAY);
       renderCurrentTab();
+      if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
     });
     audio.addEventListener("loadedmetadata", () => {
-      syncMediaSessionPosition();
+      syncMediaSessionPosition(false);
     });
     audio.addEventListener("timeupdate", () => {
       if (!audio.duration) return;
@@ -2039,15 +2055,16 @@
     });
     seekBar.addEventListener("input", () => {
       audio.currentTime = seekBar.value;
-      syncMediaSessionPosition();
+      syncMediaSessionPosition(false);
     });
     fpSeekBar.addEventListener("input", () => {
       audio.currentTime = fpSeekBar.value;
-      syncMediaSessionPosition();
+      syncMediaSessionPosition(false);
     });
     audio.addEventListener("ended", () => {
       if (isLooping) {
         audio.currentTime = 0;
+        syncMediaSessionPosition(true);
         audio.play().catch(() => {});
       } else {
         playNext();
@@ -2058,7 +2075,7 @@
       if (!document.hidden && currentSong) {
         syncPlayIcons(audio.paused ? ICON_PLAY : ICON_PAUSE);
         renderCurrentTab();
-        syncMediaSessionPosition();
+        syncMediaSessionPosition(false);
       }
     });
 
