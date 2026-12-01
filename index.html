@@ -692,7 +692,7 @@
       font-weight: 700;
     }
 
-    /* Full-Screen Now Playing View */
+    /* Full-Screen Album / Now Playing View */
     .full-player {
       position: fixed;
       inset: 0;
@@ -1111,22 +1111,22 @@
     </div>
   </main>
 
-  <!-- Full-Screen Now Playing View -->
+  <!-- Full-Screen Album / Now Playing View -->
   <div class="full-player" id="fullPlayer">
     <div class="fp-bg-blur" id="fpBgBlur"></div>
     <div class="fp-top">
-      <button class="fp-exit-btn" id="closeFullPlayerBtn" title="Close Full Screen">
+      <button class="fp-exit-btn" id="closeFullPlayerBtn" title="Close Album Screen">
         <svg viewBox="0 0 24 24"><path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z"/></svg>
         <span>Close</span>
       </button>
-      <span class="fp-label">Now Playing &bull; SK HD</span>
+      <span class="fp-label">Album View &bull; SK HD</span>
       <button class="icon-btn" id="fpQueueBtn" title="Queue">
         <svg viewBox="0 0 24 24"><path d="M4 6h16v2H4zm0 5h16v2H4zm0 5h10v2H4z"/></svg>
       </button>
     </div>
 
     <div class="fp-art-wrap">
-      <img id="fpThumb" src="" alt="Cover" />
+      <img id="fpThumb" src="" alt="Album Cover" />
     </div>
 
     <div class="fp-bottom">
@@ -1195,7 +1195,7 @@
   <div class="player" id="playerBar">
     <div class="player-inner">
       <div class="now-playing">
-        <div class="now-open-trigger" id="openFullPlayerTrigger" title="Tap for Full-Screen Player">
+        <div class="now-open-trigger" id="openFullPlayerTrigger" title="Tap for Album View">
           <img id="playerThumb" src="" alt="Cover" />
           <div class="now-meta">
             <div class="now-title" id="playerTitle">No song selected</div>
@@ -1583,7 +1583,7 @@
           <span style="min-width:22px;font-size:11.5px;opacity:0.75;">${idx + 1}.</span>
           <div style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${song.title} — <span style="opacity:0.7;">${song.artist}</span></div>
         `;
-        item.addEventListener("click", () => playSong(idx));
+        item.addEventListener("click", () => playSong(idx, true));
         queueBody.appendChild(item);
       });
     }
@@ -1644,7 +1644,7 @@
             return;
           }
           activeQueue = [...list];
-          playSong(i);
+          playSong(i, true);
         });
 
         frag.appendChild(div);
@@ -1674,7 +1674,7 @@
         if (playAllBtn) {
           playAllBtn.addEventListener("click", () => {
             activeQueue = [...tracks];
-            playSong(0);
+            playSong(0, true);
           });
         }
         renderSongRows(tracks, true);
@@ -1716,7 +1716,7 @@
           if (e.target.dataset.role === "play") {
             e.stopPropagation();
             activeQueue = [...tracks];
-            playSong(0);
+            playSong(0, true);
             return;
           }
           if (e.target.dataset.role === "del") {
@@ -1750,7 +1750,44 @@
       loadMoreWrap.style.display = (searchResults.length > 0 && loadMoreStep < MORE_SUFFIXES.length) ? "block" : "none";
     }
 
-    function playSong(index) {
+    function syncMediaSessionMetadata(song, cover) {
+      if (!("mediaSession" in navigator) || !song) return;
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: song.title || "LISTEN WITH SK",
+          artist: song.artist || "SK HD",
+          album: "LISTEN WITH SK",
+          artwork: [{ src: cover, sizes: "512x512", type: "image/jpeg" }]
+        });
+        navigator.mediaSession.setActionHandler("play", () => {
+          audio.play().catch(() => {});
+        });
+        navigator.mediaSession.setActionHandler("pause", () => {
+          audio.pause();
+        });
+        navigator.mediaSession.setActionHandler("previoustrack", () => {
+          playPrev();
+        });
+        navigator.mediaSession.setActionHandler("nexttrack", () => {
+          playNext();
+        });
+      } catch (e) {}
+    }
+
+    function syncMediaSessionPosition() {
+      if (!("mediaSession" in navigator) || typeof navigator.mediaSession.setPositionState !== "function") return;
+      if (audio.duration && isFinite(audio.duration) && audio.duration > 0) {
+        try {
+          navigator.mediaSession.setPositionState({
+            duration: audio.duration,
+            playbackRate: audio.playbackRate || 1,
+            position: Math.min(audio.currentTime || 0, audio.duration)
+          });
+        } catch (e) {}
+      }
+    }
+
+    function playSong(index, openAlbumScreen = false) {
       if (index < 0 || index >= activeQueue.length) return;
       currentIndex = index;
       const song = activeQueue[index];
@@ -1767,6 +1804,10 @@
       fpArtist.textContent = song.artist;
       fpBgBlur.style.backgroundImage = `url('${cover}')`;
 
+      if (openAlbumScreen) {
+        fullPlayer.classList.add("open");
+      }
+
       playerDownloadBtn.href = `${API_BASE}/api/play/${song.id}`;
       playerDownloadBtn.setAttribute("download", `${song.title}.m4a`);
       syncPlayIcons(ICON_LOAD);
@@ -1774,26 +1815,15 @@
       updatePlayerLikeUI();
       renderCurrentTab();
       renderQueueDrawer();
+      syncMediaSessionMetadata(song, cover);
 
       audio.src = `${API_BASE}/api/play/${song.id}`;
+      audio.load();
       audio.playbackRate = speeds[speedIdx];
       audio.play().then(() => {
         syncPlayIcons(ICON_PAUSE);
         renderCurrentTab();
-        if ("mediaSession" in navigator) {
-          navigator.mediaSession.metadata = new MediaMetadata({
-            title: song.title,
-            artist: song.artist,
-            album: "LISTEN WITH SK",
-            artwork: [{ src: cover, sizes: "500x500", type: "image/jpeg" }]
-          });
-          try {
-            navigator.mediaSession.setActionHandler("play", () => audio.play());
-            navigator.mediaSession.setActionHandler("pause", () => audio.pause());
-            navigator.mediaSession.setActionHandler("previoustrack", playPrev);
-            navigator.mediaSession.setActionHandler("nexttrack", playNext);
-          } catch (e) {}
-        }
+        syncMediaSessionPosition();
       }).catch(() => {
         syncPlayIcons(ICON_PLAY);
       });
@@ -1806,15 +1836,15 @@
         do {
           nextIdx = Math.floor(Math.random() * activeQueue.length);
         } while (nextIdx === currentIndex);
-        playSong(nextIdx);
+        playSong(nextIdx, false);
         return;
       }
-      playSong((currentIndex + 1) % activeQueue.length);
+      playSong((currentIndex + 1) % activeQueue.length, false);
     }
 
     function playPrev() {
       if (!activeQueue.length) return;
-      playSong((currentIndex - 1 + activeQueue.length) % activeQueue.length);
+      playSong((currentIndex - 1 + activeQueue.length) % activeQueue.length, false);
     }
 
     function toggleShuffle() {
@@ -1831,7 +1861,7 @@
 
     function togglePlayPause() {
       if (!audio.src) return;
-      audio.paused ? audio.play() : audio.pause();
+      audio.paused ? audio.play().catch(() => {}) : audio.pause();
     }
 
     searchBtn.addEventListener("click", () => searchSongs());
@@ -1888,6 +1918,7 @@
       audio.playbackRate = rate;
       speedBtn.textContent = `${rate}x`;
       speedBtn.classList.toggle("active-toggle", rate !== 1);
+      syncMediaSessionPosition();
       showToast(`Speed: ${rate}x`);
     });
 
@@ -1979,8 +2010,18 @@
     document.getElementById("nextBtn").addEventListener("click", playNext);
     document.getElementById("fpNextBtn").addEventListener("click", playNext);
 
-    audio.addEventListener("play", () => { syncPlayIcons(ICON_PAUSE); renderCurrentTab(); });
-    audio.addEventListener("pause", () => { syncPlayIcons(ICON_PLAY); renderCurrentTab(); });
+    audio.addEventListener("play", () => {
+      syncPlayIcons(ICON_PAUSE);
+      renderCurrentTab();
+      syncMediaSessionPosition();
+    });
+    audio.addEventListener("pause", () => {
+      syncPlayIcons(ICON_PLAY);
+      renderCurrentTab();
+    });
+    audio.addEventListener("loadedmetadata", () => {
+      syncMediaSessionPosition();
+    });
     audio.addEventListener("timeupdate", () => {
       if (!audio.duration) return;
       const dur = Math.floor(audio.duration);
@@ -1996,14 +2037,28 @@
       fpCurrentTime.textContent = curFmt;
       fpTotalTime.textContent = durFmt;
     });
-    seekBar.addEventListener("input", () => { audio.currentTime = seekBar.value; });
-    fpSeekBar.addEventListener("input", () => { audio.currentTime = fpSeekBar.value; });
+    seekBar.addEventListener("input", () => {
+      audio.currentTime = seekBar.value;
+      syncMediaSessionPosition();
+    });
+    fpSeekBar.addEventListener("input", () => {
+      audio.currentTime = fpSeekBar.value;
+      syncMediaSessionPosition();
+    });
     audio.addEventListener("ended", () => {
       if (isLooping) {
         audio.currentTime = 0;
-        audio.play();
+        audio.play().catch(() => {});
       } else {
         playNext();
+      }
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && currentSong) {
+        syncPlayIcons(audio.paused ? ICON_PLAY : ICON_PAUSE);
+        renderCurrentTab();
+        syncMediaSessionPosition();
       }
     });
 
